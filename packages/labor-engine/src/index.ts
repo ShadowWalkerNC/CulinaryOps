@@ -18,10 +18,14 @@ export interface LaborSummary {
   coverageByRole: Record<string, number>; // role -> hours
 }
 
-/** Calculate total hours for a shift. */
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
+
+/** Calculate total hours for a shift (supports overnight end < start). */
 export function shiftHours(shift: Shift): number {
-  const ms = shift.endTime.getTime() - shift.startTime.getTime();
-  return Math.round((ms / 3_600_000) * 100) / 100;
+  let ms = shift.endTime.getTime() - shift.startTime.getTime();
+  if (ms < 0) ms += MS_PER_DAY;
+  return Math.round((ms / MS_PER_HOUR) * 100) / 100;
 }
 
 /** Calculate labor cost for a single shift. */
@@ -37,15 +41,15 @@ export function summarizeLabor(shifts: Shift[]): LaborSummary {
 
   for (const shift of shifts) {
     const hours = shiftHours(shift);
-    const cost  = shiftCost(shift);
+    const cost = shiftCost(shift);
     totalHours += hours;
-    totalCost  += cost;
+    totalCost += cost;
     coverageByRole[shift.role] = (coverageByRole[shift.role] ?? 0) + hours;
   }
 
   return {
     totalHours: Math.round(totalHours * 100) / 100,
-    totalCost:  Math.round(totalCost  * 100) / 100,
+    totalCost: Math.round(totalCost * 100) / 100,
     coverageByRole,
   };
 }

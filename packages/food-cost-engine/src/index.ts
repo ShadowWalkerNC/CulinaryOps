@@ -5,7 +5,7 @@
 
 export interface CostIngredient {
   name: string;
-  quantity: number;  // in grams or yield unit
+  quantity: number; // in grams or yield unit
   unit: string;
   costPerUnit: number; // cost per gram/unit in dollars
 }
@@ -17,22 +17,32 @@ export interface RecipeCost {
   foodCostPct: number;
 }
 
-/** Calculate total recipe cost and cost per serving. */
+/**
+ * Calculate total recipe cost and cost per serving.
+ * @param servings defaults to 1 (one plated portion)
+ */
 export function costRecipe(
   ingredients: CostIngredient[],
-  servings: number,
-  menuPrice: number
+  menuPrice: number,
+  servings = 1
 ): RecipeCost {
-  const ingredientCosts = ingredients.map(i => ({
+  const ingredientCosts = ingredients.map((i) => ({
     name: i.name,
     cost: Math.round(i.quantity * i.costPerUnit * 100) / 100,
   }));
 
-  const totalCost     = ingredientCosts.reduce((sum, i) => sum + i.cost, 0);
-  const costPerServing = servings > 0 ? Math.round((totalCost / servings) * 100) / 100 : 0;
-  const foodCostPct   = menuPrice > 0 ? Math.round((costPerServing / menuPrice) * 10_000) / 100 : 0;
+  const totalCost = ingredientCosts.reduce((sum, i) => sum + i.cost, 0);
+  const costPerServing =
+    servings > 0 ? Math.round((totalCost / servings) * 100) / 100 : 0;
+  const foodCostPct =
+    menuPrice > 0 ? Math.round((costPerServing / menuPrice) * 10_000) / 100 : 0;
 
-  return { ingredientCosts, totalCost: Math.round(totalCost * 100) / 100, costPerServing, foodCostPct };
+  return {
+    ingredientCosts,
+    totalCost: Math.round(totalCost * 100) / 100,
+    costPerServing,
+    foodCostPct,
+  };
 }
 
 export interface VarianceResult {
@@ -48,9 +58,10 @@ export interface VarianceResult {
  * warn threshold: >2% variance. alert threshold: >5%.
  */
 export function calcVariance(theoretical: number, actual: number): VarianceResult {
-  const variance    = Math.round((actual - theoretical) * 100) / 100;
-  const variancePct = theoretical > 0 ? Math.round((variance / theoretical) * 10_000) / 100 : 0;
-  const absV        = Math.abs(variancePct);
-  const status      = absV >= 5 ? 'alert' : absV >= 2 ? 'warn' : 'ok';
+  const variance = Math.round((actual - theoretical) * 100) / 100;
+  const variancePct =
+    theoretical > 0 ? Math.round((variance / theoretical) * 10_000) / 100 : 0;
+  const absV = Math.abs(variancePct);
+  const status = absV >= 5 ? 'alert' : absV >= 2 ? 'warn' : 'ok';
   return { theoretical, actual, variance, variancePct, status };
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMenuItems, useAddMenuItem, useDeleteMenuItem } from '../hooks/useFoodCost';
 import { costRecipe } from '@culinaryops/food-cost-engine';
 import type { Ingredient } from '../hooks/useFoodCost';
+import { toCostIngredients } from '../lib/adapters';
 
 function fmt(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -99,7 +100,11 @@ export default function FoodCostPage() {
             </thead>
             <tbody>
               {items.map(item => {
-                const costed = costRecipe(item.menu_item_ingredients, item.menu_price);
+                const costed = costRecipe(
+                  toCostIngredients(item.menu_item_ingredients),
+                  item.menu_price,
+                  1
+                );
                 const pct = costed.foodCostPct;
                 const color = pct > 35 ? 'text-red-400' : pct > 28 ? 'text-amber-400' : 'text-green-400';
                 return (

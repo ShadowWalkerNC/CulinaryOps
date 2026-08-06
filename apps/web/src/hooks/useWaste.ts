@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { requireUserId, supabase } from '../lib/supabase';
 
 export type WasteReason = 'spoilage' | 'trim' | 'overcook' | 'drop' | 'expired' | 'other';
 
@@ -35,8 +35,8 @@ export function useLogWaste() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (log: Omit<WasteLog, 'id' | 'created_at'>) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error } = await supabase.from('waste_logs').insert({ ...log, user_id: user!.id });
+      const userId = await requireUserId();
+      const { error } = await supabase.from('waste_logs').insert({ ...log, user_id: userId });
       if (error) throw error;
     },
     onSuccess: () => {
@@ -50,6 +50,7 @@ export function useDeleteWasteLog() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
+      await requireUserId();
       const { error } = await supabase.from('waste_logs').delete().eq('id', id);
       if (error) throw error;
     },
