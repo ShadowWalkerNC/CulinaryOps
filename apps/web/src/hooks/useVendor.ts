@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { requireUserId, supabase } from '../lib/supabase';
 
 export interface Vendor {
   id: string;
@@ -28,6 +28,8 @@ export interface POLineItem {
   received_qty: number | null;
 }
 
+const PO_STATUSES = ['draft', 'sent', 'received', 'invoiced'] as const;
+
 export function useVendors() {
   return useQuery({
     queryKey: ['vendors'],
@@ -47,8 +49,8 @@ export function useAddVendor() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (v: Omit<Vendor, 'id' | 'active'>) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error } = await supabase.from('vendors').insert({ ...v, user_id: user!.id });
+      const userId = await requireUserId();
+      const { error } = await supabase.from('vendors').insert({ ...v, user_id: userId });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['vendors'] }),
@@ -79,17 +81,20 @@ export function useCreatePO() {
       po: { vendor_id: string; order_date: string };
       lines: Omit<POLineItem, 'id' | 'po_id'>[];
     }) => {
-      const { data: { user } } = await supabase.auth.getUser();
+      const userId = await requireUserId();
       const { data: inserted, error: poe } = await supabase
         .from('purchase_orders')
-        .insert({ ...po, user_id: user!.id, status: 'draft' })
+        .insert({ ...po, user_id: userId, status: 'draft' })
         .select('id')
         .single();
       if (poe) throw poe;
       if (lines.length) {
-        const rows = lines.map(l => ({ ...l, po_id: inserted.id }));
+        const rows = lines.map((l) => ({ ...l, po_id: inserted.id }));
         const { error: le } = await supabase.from('po_line_items').insert(rows);
-        if (le) throw le;
+        if (le) {
+          await supabase.from('purchase_orders').delete().eq('id', inserted.id);
+          throw le;
+        }
       }
     },
     onSuccess: () => {
@@ -103,6 +108,10 @@ export function useUpdatePOStatus() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, status }: { id: string; status: PurchaseOrder['status'] }) => {
+      if (!PO_STATUSES.includes(status)) {
+        throw new Error(`Invalid PO status: ${status}`);
+      }
+      await requireUserId();
       const { error } = await supabase.from('purchase_orders').update({ status }).eq('id', id);
       if (error) throw error;
     },

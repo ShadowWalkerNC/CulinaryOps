@@ -1,24 +1,25 @@
 {
   "name": "@culinaryops/culinaryops-mcp",
-  "version": "0.1.0",
-  "description": "MCP server stub — CulinaryOps tools for CulinaryOS AI.",
+  "version": "0.3.0",
+  "description": "MCP server — CulinaryOps tools for CulinaryOS AI (identity-bound, schema-aligned).",
   "main": "./dist/index.js",
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "dev": "tsx src/index.ts",
-    "clean": "rm -rf dist"
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "start": "node dist/index.js"
   },
   "dependencies": {
-    "@culinaryops/labor-engine": "workspace:*",
     "@culinaryops/food-cost-engine": "workspace:*",
+    "@culinaryops/labor-engine": "workspace:*",
     "@culinaryops/waste-engine": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@supabase/supabase-js": "^2.43.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {
-    "tsx": "^4.15.0",
+    "@types/node": "^26.1.2",
     "typescript": "^5.4.0"
   }
 }

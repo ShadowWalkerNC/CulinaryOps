@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useWasteLogs, useLogWaste, useDeleteWasteLog } from '../hooks/useWaste';
 import { summarizeWaste } from '@culinaryops/waste-engine';
 import type { WasteReason } from '../hooks/useWaste';
+import { toWasteEntries } from '../lib/adapters';
 
 const REASONS: WasteReason[] = ['spoilage', 'trim', 'overcook', 'drop', 'expired', 'other'];
 
@@ -38,9 +39,7 @@ export default function WastePage() {
     setForm(f => ({ ...f, ingredient: '', quantity_grams: '', cost_per_gram: '', notes: '' }));
   }
 
-  const summary = summarizeWaste(
-    logs.map(l => ({ ingredient: l.ingredient, quantity_grams: l.quantity_grams, cost_per_gram: l.cost_per_gram }))
-  );
+  const summary = summarizeWaste(toWasteEntries(logs));
 
   const inputCls = 'bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 w-full focus:outline-none focus:border-amber-500';
   const btnCls = 'bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm px-4 py-2 rounded-lg transition-colors';
@@ -69,7 +68,7 @@ export default function WastePage() {
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
           <p className="text-xs text-zinc-500 uppercase tracking-wide mb-1">Top Offender</p>
           <p className="text-lg font-semibold text-amber-400 truncate">
-            {summary.topByGrams[0]?.ingredient ?? '—'}
+            {summary.topWastedIngredients[0]?.ingredient ?? '—'}
           </p>
         </div>
       </div>

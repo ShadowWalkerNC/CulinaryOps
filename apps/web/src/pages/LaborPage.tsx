@@ -1,14 +1,9 @@
 import { useState } from 'react';
 import { useEmployees, useAddEmployee, useShifts, useAddShift, useDeleteShift } from '../hooks/useLabor';
+import { hoursBetweenTimes } from '../lib/adapters';
 
 function fmt(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
-}
-
-function hoursFromShift(start: string, end: string): number {
-  const [sh, sm] = start.split(':').map(Number);
-  const [eh, em] = end.split(':').map(Number);
-  return Math.max(0, (eh * 60 + em - (sh * 60 + sm)) / 60);
 }
 
 export default function LaborPage() {
@@ -47,7 +42,7 @@ export default function LaborPage() {
       shift_name: shiftForm.shift_name,
       start_time: shiftForm.start_time,
       end_time: shiftForm.end_time,
-      actual_hours: hoursFromShift(shiftForm.start_time, shiftForm.end_time),
+      actual_hours: hoursBetweenTimes(shiftForm.start_time, shiftForm.end_time),
     });
     setShiftForm({ ...shiftForm, shift_date: '' });
   }
@@ -128,7 +123,7 @@ export default function LaborPage() {
             </thead>
             <tbody>
               {shifts.map(s => {
-                const hrs = s.actual_hours ?? hoursFromShift(s.start_time, s.end_time);
+                const hrs = s.actual_hours ?? hoursBetweenTimes(s.start_time, s.end_time);
                 const rate = (s.employees as any)?.hourly_rate ?? 0;
                 return (
                   <tr key={s.id} className="border-b border-zinc-800 hover:bg-zinc-800/40">

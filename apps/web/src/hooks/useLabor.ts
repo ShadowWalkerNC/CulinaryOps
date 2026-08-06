@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { requireUserId, supabase } from '../lib/supabase';
 
 // ---------- types ----------
 export interface Employee {
@@ -18,7 +18,7 @@ export interface Shift {
   start_time: string;
   end_time: string;
   actual_hours: number | null;
-  employees?: { name: string; hourly_rate: number };
+  employees?: { name: string; hourly_rate: number; role?: string };
 }
 
 // ---------- employees ----------
@@ -41,8 +41,8 @@ export function useAddEmployee() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (emp: Omit<Employee, 'id' | 'active'>) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error } = await supabase.from('employees').insert({ ...emp, user_id: user!.id });
+      const userId = await requireUserId();
+      const { error } = await supabase.from('employees').insert({ ...emp, user_id: userId });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['employees'] }),
@@ -56,7 +56,7 @@ export function useShifts(date?: string) {
     queryFn: async () => {
       let q = supabase
         .from('shifts')
-        .select('*, employees(name, hourly_rate)')
+        .select('*, employees(name, hourly_rate, role)')
         .order('shift_date', { ascending: false });
       if (date) q = q.eq('shift_date', date);
       const { data, error } = await q;
@@ -70,8 +70,8 @@ export function useAddShift() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (shift: Omit<Shift, 'id' | 'employees'>) => {
-      const { data: { user } } = await supabase.auth.getUser();
-      const { error } = await supabase.from('shifts').insert({ ...shift, user_id: user!.id });
+      const userId = await requireUserId();
+      const { error } = await supabase.from('shifts').insert({ ...shift, user_id: userId });
       if (error) throw error;
     },
     onSuccess: () => {
@@ -85,6 +85,7 @@ export function useDeleteShift() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: string) => {
+      await requireUserId();
       const { error } = await supabase.from('shifts').delete().eq('id', id);
       if (error) throw error;
     },
