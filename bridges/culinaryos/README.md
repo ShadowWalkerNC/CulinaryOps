@@ -13,9 +13,20 @@ CulinaryOS currently treats “CulinaryOps” as:
 The real CulinaryOps satellite is **labor / food-cost / vendors / waste** and speaks as **`culinaryops-mcp`**.
 Without this bridge, the hub never lists those tools.
 
-## Apply
+## Apply (fastest)
 
-From a CulinaryOS checkout:
+From a **CulinaryOS** checkout on a feature branch:
+
+```bash
+# One-shot patch (preferred)
+curl -fsSL https://raw.githubusercontent.com/ShadowWalkerNC/CulinaryOps/main/bridges/culinaryos/culinaryos-bridge.patch \
+  | git am
+
+# Or from a local CulinaryOps clone:
+git -C /path/to/CulinaryOS am /path/to/CulinaryOps/bridges/culinaryos/culinaryos-bridge.patch
+```
+
+### Manual copy (equivalent)
 
 ```bash
 # 1. Replace the extension manifest
@@ -26,7 +37,7 @@ cp /path/to/CulinaryOps/bridges/culinaryos/extensions/culinaryops/culinaryos_ext
 cp /path/to/CulinaryOps/bridges/culinaryos/mcp/src/culinaryops-server.ts \
    mcp/src/culinaryops-server.ts
 
-# 3. Add empirical tests (append or copy)
+# 3. Add empirical tests
 cp /path/to/CulinaryOps/bridges/culinaryos/tests/empirical/step3_culinaryops_mcp.test.ts \
    tests/empirical/step3_culinaryops_mcp.test.ts
 ```

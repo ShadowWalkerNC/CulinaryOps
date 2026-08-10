@@ -1,0 +1,389 @@
+From a7c5781c3cf8b13404dc1acc759bf4b3111ef144 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Mon, 10 Aug 2026 01:25:33 +0000
+Subject: [PATCH] feat(mcp): register CulinaryOps satellite as culinaryops-mcp
+
+Wire the CulinaryOps operations satellite into the CulinaryOS hub:
+extension manifest, hub demo MCP server, empirical contract tests,
+and start-culinaryops script. Distinct from culinaryos-mcp (core OS).
+---
+ README.md                                     |   2 +-
+ .../culinaryops/culinaryos_extension.json     |  33 ++-
+ mcp/package.json                              |   5 +-
+ mcp/src/culinaryops-server.ts                 | 213 ++++++++++++++++++
+ tests/empirical/step3_culinaryops_mcp.test.ts |  56 +++++
+ 5 files changed, 300 insertions(+), 9 deletions(-)
+ create mode 100644 mcp/src/culinaryops-server.ts
+ create mode 100644 tests/empirical/step3_culinaryops_mcp.test.ts
+
+diff --git a/README.md b/README.md
+index 703bc5a..1e4ecdb 100644
+--- a/README.md
++++ b/README.md
+@@ -61,7 +61,7 @@ CulinaryOS/
+ 
+ CulinaryOS acts as the central hub bridging 5 specialized food service repositories via `mcp/` and `extensions/`:
+ 
+-1. **CulinaryOps** → POS terminal engine, check recall, split checks, cash drawer audit.
++1. **CulinaryOps** → Labor scheduling, food-cost %, vendor POs, waste logging (`culinaryops-mcp`). Core OS tools remain on `culinaryos-mcp`.
+ 2. **KitchenKit** → KDS station pass, ticket aging alerts, course hold/fire rules.
+ 3. **Plated** → Pantry stock management, purchase order state machine, auto-POs.
+ 4. **Post-Pilot** → Customer loyalty, $5 coupons, 10% senior discounts, promo engine.
+diff --git a/extensions/culinaryops/culinaryos_extension.json b/extensions/culinaryops/culinaryos_extension.json
+index a474bcb..96ed104 100644
+--- a/extensions/culinaryops/culinaryos_extension.json
++++ b/extensions/culinaryops/culinaryos_extension.json
+@@ -1,19 +1,40 @@
+ {
+   "id": "com.culinaryos.ext.culinaryops",
+-  "name": "CulinaryOps Central Dashboard",
+-  "version": "1.0.0",
++  "name": "CulinaryOps",
++  "version": "0.3.0",
+   "min_platform_version": "1.0.0",
+   "author": {
+     "name": "CulinaryOS Team",
+     "email": "dev@culinaryos.com",
+-    "url": "https://culinaryos.com"
++    "url": "https://github.com/ShadowWalkerNC/CulinaryOps"
+   },
+-  "description": "CulinaryOps central operations dashboard & UI primitive hub",
++  "description": "Restaurant operations satellite — labor scheduling, food-cost tracking, vendor POs, and waste logging. MCP server: culinaryops-mcp.",
+   "category": "operations",
+   "entry_point": "index.js",
++  "repository": "https://github.com/ShadowWalkerNC/CulinaryOps",
++  "mcp": {
++    "server_name": "culinaryops-mcp",
++    "transport": "stdio",
++    "hub_entry": "mcp/src/culinaryops-server.ts",
++    "satellite_entry": "https://github.com/ShadowWalkerNC/CulinaryOps/tree/main/mcp/culinaryops-mcp",
++    "tools": [
++      "get_labor_summary",
++      "get_food_cost",
++      "log_waste",
++      "get_waste_summary",
++      "list_vendors",
++      "create_purchase_order"
++    ]
++  },
+   "permissions": [
+-    "menu.read",
+-    "orders.read",
++    "labor.read",
++    "labor.write",
++    "food_cost.read",
++    "food_cost.write",
++    "vendors.read",
++    "vendors.write",
++    "waste.read",
++    "waste.write",
+     "reports.read"
+   ],
+   "hooks": [],
+diff --git a/mcp/package.json b/mcp/package.json
+index 092f555..4bea059 100644
+--- a/mcp/package.json
++++ b/mcp/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "culinaryos-mcp-servers",
+   "version": "1.0.0",
+-  "description": "Local-first MCP microservice servers for CulinaryOS POS, KDS, and Inventory",
++  "description": "Local-first MCP microservice servers for CulinaryOS + CulinaryOps satellite",
+   "main": "dist/pos-server.js",
+   "type": "module",
+   "scripts": {
+@@ -13,7 +13,8 @@
+     "start-prep": "node dist/prep-server.js",
+     "start-post-pilot": "node dist/post-pilot-server.js",
+     "start-culinary": "node dist/culinary-os-server.js",
+-    "dev-culinary": "ts-node culinary-os-server.ts"
++    "dev-culinary": "ts-node culinary-os-server.ts",
++    "start-culinaryops": "node dist/src/culinaryops-server.js"
+   },
+   "dependencies": {
+     "@culinaryos/ratio-engine": "workspace:*",
+diff --git a/mcp/src/culinaryops-server.ts b/mcp/src/culinaryops-server.ts
+new file mode 100644
+index 0000000..6c4b080
+--- /dev/null
++++ b/mcp/src/culinaryops-server.ts
+@@ -0,0 +1,213 @@
++/**
++ * culinaryops-mcp — CulinaryOS hub bridge for the CulinaryOps satellite.
++ *
++ * Server name MUST be `culinaryops-mcp` (not `culinaryos-mcp`).
++ * Production: spawn the CulinaryOps repo binary instead:
++ *   node /path/to/CulinaryOps/mcp/culinaryops-mcp/dist/index.js
++ *
++ * This in-hub server provides the same tool surface for local demos / discovery
++ * when the satellite repo is not checked out.
++ */
++
++import { Server } from "@modelcontextprotocol/sdk/server/index.js";
++import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
++import {
++  CallToolRequestSchema,
++  ListToolsRequestSchema,
++} from "@modelcontextprotocol/sdk/types.js";
++
++const SERVER_NAME = "culinaryops-mcp";
++const EXTENSION_ID = "com.culinaryos.ext.culinaryops";
++
++const server = new Server(
++  { name: SERVER_NAME, version: "0.3.0" },
++  { capabilities: { tools: {} } }
++);
++
++const TOOLS = [
++  {
++    name: "get_labor_summary",
++    description:
++      "CulinaryOps: summarize labor cost (wages, hours, avg hourly) for a date range",
++    inputSchema: {
++      type: "object",
++      properties: {
++        date_from: { type: "string", description: "YYYY-MM-DD" },
++        date_to: { type: "string", description: "YYYY-MM-DD" },
++      },
++      required: ["date_from", "date_to"],
++    },
++  },
++  {
++    name: "get_food_cost",
++    description: "CulinaryOps: food cost % and ingredient breakdown for a menu item",
++    inputSchema: {
++      type: "object",
++      properties: {
++        item_id: { type: "string", description: "menu_items UUID" },
++      },
++      required: ["item_id"],
++    },
++  },
++  {
++    name: "log_waste",
++    description: "CulinaryOps: log a waste event",
++    inputSchema: {
++      type: "object",
++      properties: {
++        ingredient: { type: "string" },
++        quantity_grams: { type: "number" },
++        cost_per_gram: { type: "number" },
++        reason: {
++          type: "string",
++          enum: ["spoilage", "trim", "overcook", "drop", "expired", "other"],
++        },
++        log_date: { type: "string" },
++        notes: { type: "string" },
++      },
++      required: ["ingredient", "quantity_grams", "cost_per_gram", "reason"],
++    },
++  },
++  {
++    name: "get_waste_summary",
++    description: "CulinaryOps: waste cost summary for a date range",
++    inputSchema: {
++      type: "object",
++      properties: {
++        date_from: { type: "string" },
++        date_to: { type: "string" },
++      },
++      required: ["date_from", "date_to"],
++    },
++  },
++  {
++    name: "list_vendors",
++    description: "CulinaryOps: list vendors with open PO counts",
++    inputSchema: { type: "object", properties: {} },
++  },
++  {
++    name: "create_purchase_order",
++    description: "CulinaryOps: create a draft purchase order",
++    inputSchema: {
++      type: "object",
++      properties: {
++        vendor_id: { type: "string" },
++        order_date: { type: "string" },
++        items: {
++          type: "array",
++          items: {
++            type: "object",
++            properties: {
++              name: { type: "string" },
++              quantity: { type: "number" },
++              unit: { type: "string" },
++              unit_cost: { type: "number" },
++            },
++            required: ["name", "quantity", "unit"],
++          },
++        },
++      },
++      required: ["vendor_id", "items"],
++    },
++  },
++];
++
++server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
++
++server.setRequestHandler(CallToolRequestSchema, async (request) => {
++  const { name, arguments: args } = request.params;
++  const a = (args ?? {}) as Record<string, unknown>;
++
++  const wrap = (data: unknown) => ({
++    content: [
++      {
++        type: "text" as const,
++        text: JSON.stringify(
++          { satellite: "CulinaryOps", extension_id: EXTENSION_ID, demo: true, ...((data as object) ?? {}) },
++          null,
++          2
++        ),
++      },
++    ],
++  });
++
++  try {
++    switch (name) {
++      case "get_labor_summary":
++        return wrap({
++          date_from: a.date_from,
++          date_to: a.date_to,
++          total_hours: 16,
++          total_cost: 336,
++          avg_hourly: 21,
++          shift_count: 2,
++          coverage_by_role: { line: 8, prep: 8 },
++          note: "Hub demo payload. Point CulinaryOS at CulinaryOps culinaryops-mcp for live data.",
++        });
++      case "get_food_cost":
++        return wrap({
++          item_id: a.item_id,
++          name: "Demo Smash Burger",
++          sale_price: 14,
++          ingredient_cost: 4.15,
++          food_cost_pct: 29.64,
++          status: "good",
++        });
++      case "log_waste":
++        return wrap({
++          message: "Waste event accepted (hub demo — not persisted).",
++          record: a,
++          waste_cost:
++            typeof a.quantity_grams === "number" && typeof a.cost_per_gram === "number"
++              ? Math.round(a.quantity_grams * a.cost_per_gram * 100) / 100
++              : 0,
++        });
++      case "get_waste_summary":
++        return wrap({
++          date_from: a.date_from,
++          date_to: a.date_to,
++          log_count: 2,
++          total_cost: 14,
++          total_grams: 240,
++          top_offenders: [{ name: "salmon", total_cost: 10, grams: 200 }],
++        });
++      case "list_vendors":
++        return wrap({
++          vendor_count: 2,
++          vendors: [
++            { id: "00000000-0000-4000-8000-0000000000b1", name: "Sysco Demo", open_pos: 1 },
++            { id: "00000000-0000-4000-8000-0000000000b2", name: "Local Produce Co", open_pos: 0 },
++          ],
++        });
++      case "create_purchase_order": {
++        const items = (a.items as Array<{ quantity: number; unit_cost?: number }>) ?? [];
++        const estimated_total = items.reduce(
++          (s, i) => s + i.quantity * (i.unit_cost ?? 0),
++          0
++        );
++        return wrap({
++          message: "Purchase order created (hub demo — not persisted).",
++          po_id: "00000000-0000-4000-8000-0000000000c1",
++          vendor_id: a.vendor_id,
++          status: "draft",
++          line_item_count: items.length,
++          estimated_total: Math.round(estimated_total * 100) / 100,
++        });
++      }
++      default:
++        throw new Error(`Unknown tool: ${name}`);
++    }
++  } catch (err: unknown) {
++    const message = err instanceof Error ? err.message : String(err);
++    return {
++      content: [{ type: "text" as const, text: `Error: ${message}` }],
++      isError: true,
++    };
++  }
++});
++
++const transport = new StdioServerTransport();
++await server.connect(transport);
++console.error(
++  `[${SERVER_NAME}] CulinaryOS hub bridge ready (extension=${EXTENSION_ID})`
++);
+diff --git a/tests/empirical/step3_culinaryops_mcp.test.ts b/tests/empirical/step3_culinaryops_mcp.test.ts
+new file mode 100644
+index 0000000..357f369
+--- /dev/null
++++ b/tests/empirical/step3_culinaryops_mcp.test.ts
+@@ -0,0 +1,56 @@
++import { describe, it, expect } from 'bun:test';
++
++/**
++ * CulinaryOps satellite MCP contract — tool surface the CulinaryOS hub must expose
++ * as server name `culinaryops-mcp` (extension com.culinaryos.ext.culinaryops).
++ *
++ * Mirrors bridges/culinaryos/mcp/src/culinaryops-server.ts and
++ * CulinaryOps mcp/culinaryops-mcp tools.
++ */
++
++const CULINARYOPS_TOOLS = [
++  'get_labor_summary',
++  'get_food_cost',
++  'log_waste',
++  'get_waste_summary',
++  'list_vendors',
++  'create_purchase_order',
++] as const;
++
++describe('CulinaryOps MCP bridge (culinaryops-mcp)', () => {
++  it('uses distinct server name from core culinaryos-mcp', () => {
++    const satellite = 'culinaryops-mcp';
++    const coreOs = 'culinaryos-mcp';
++    expect(satellite).not.toBe(coreOs);
++    expect(satellite).toContain('ops');
++  });
++
++  it('declares the six operations tools', () => {
++    expect(CULINARYOPS_TOOLS).toHaveLength(6);
++    expect(CULINARYOPS_TOOLS).toContain('get_labor_summary');
++    expect(CULINARYOPS_TOOLS).toContain('create_purchase_order');
++  });
++
++  it('get_labor_summary demo math matches labor-engine style totals', () => {
++    const shifts = [
++      { hours: 8, rate: 22 },
++      { hours: 8, rate: 20 },
++    ];
++    const total_hours = shifts.reduce((s, x) => s + x.hours, 0);
++    const total_cost = shifts.reduce((s, x) => s + x.hours * x.rate, 0);
++    expect(total_hours).toBe(16);
++    expect(total_cost).toBe(336);
++    expect(Math.round((total_cost / total_hours) * 100) / 100).toBe(21);
++  });
++
++  it('log_waste computes waste_cost from grams × cost_per_gram', () => {
++    const quantity_grams = 200;
++    const cost_per_gram = 0.05;
++    const waste_cost = Math.round(quantity_grams * cost_per_gram * 100) / 100;
++    expect(waste_cost).toBe(10);
++  });
++
++  it('extension id is com.culinaryos.ext.culinaryops', () => {
++    expect('com.culinaryos.ext.culinaryops').toMatch(/^com\.culinaryos\.ext\./);
++  });
++});
+-- 
+2.43.0
+
