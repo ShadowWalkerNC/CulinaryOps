@@ -1,12 +1,17 @@
+#!/usr/bin/env node
 /**
  * culinaryops-mcp  v0.3.0
  * MCP server exposing CulinaryOps tools to the CulinaryOS AI hub.
  *
+ * Hub identity:
+ *   server name:  culinaryops-mcp
+ *   extension id: com.culinaryos.ext.culinaryops
+ *   manifest:     culinaryos.mcp.json + ../../culinaryos_extension.json
+ *
  * Auth (pick one):
+ *   0. Demo      — CULINARYOPS_DEMO=1 (hub discovery / offline demos; no Supabase)
  *   1. Preferred — SUPABASE_URL + SUPABASE_ANON_KEY + SUPABASE_ACCESS_TOKEN
- *      RLS applies; identity comes from the JWT (auth.uid()).
  *   2. Fallback  — SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + CULINARYOPS_USER_ID
- *      Service role bypasses RLS; identity is hard-bound from env (never from tools).
  *
  * Tools never accept a caller-supplied user_id (prevents IDOR).
  */
@@ -21,21 +26,27 @@ import { summarizeWaste, type WasteEntry } from '@culinaryops/waste-engine';
 
 // ── Auth / client ──────────────────────────────────────────────────────────────
 
+const demoMode = process.env.CULINARYOPS_DEMO === '1' || process.env.CULINARYOPS_DEMO === 'true';
 const supabaseUrl = process.env.SUPABASE_URL ?? '';
 const anonKey = process.env.SUPABASE_ANON_KEY ?? '';
 const accessToken = process.env.SUPABASE_ACCESS_TOKEN ?? '';
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
 const boundUserId = process.env.CULINARYOPS_USER_ID ?? '';
 
-type AuthMode = 'jwt' | 'bound-service';
+type AuthMode = 'demo' | 'jwt' | 'bound-service';
 
 function fatal(message: string): never {
   console.error(message);
   process.exit(1);
 }
 
-function createSupabase(): { client: SupabaseClient; mode: AuthMode; userId: string | null } {
-  if (!supabaseUrl) fatal('Missing SUPABASE_URL');
+function createSupabase(): { client: SupabaseClient | null; mode: AuthMode; userId: string | null } {
+  if (demoMode) {
+    console.error('[culinaryops-mcp] CULINARYOPS_DEMO=1 — hub discovery / demo payloads (no Supabase)');
+    return { client: null, mode: 'demo', userId: '00000000-0000-4000-8000-000000000001' };
+  }
+
+  if (!supabaseUrl) fatal('Missing SUPABASE_URL (or set CULINARYOPS_DEMO=1 for hub demos)');
 
   if (accessToken && anonKey) {
     const client = createClient(supabaseUrl, anonKey, {
@@ -57,6 +68,7 @@ function createSupabase(): { client: SupabaseClient; mode: AuthMode; userId: str
 
   fatal(
     'Configure MCP auth:\n' +
+      '  Demo:      CULINARYOPS_DEMO=1\n' +
       '  Preferred: SUPABASE_URL + SUPABASE_ANON_KEY + SUPABASE_ACCESS_TOKEN\n' +
       '  Fallback:  SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY + CULINARYOPS_USER_ID'
   );
@@ -64,7 +76,6 @@ function createSupabase(): { client: SupabaseClient; mode: AuthMode; userId: str
 
 type EmpJoin = { name: string; role: string; hourly_rate: number };
 
-/** Supabase typings may treat a many-to-one embed as T | T[]. */
 function asEmployee(value: unknown): EmpJoin | null {
   if (!value) return null;
   if (Array.isArray(value)) return (value[0] as EmpJoin | undefined) ?? null;
@@ -72,16 +83,16 @@ function asEmployee(value: unknown): EmpJoin | null {
 }
 
 function combineDateAndTime(date: string, time: string): Date {
-  // time may be HH:MM or HH:MM:SS
   const t = time.length === 5 ? `${time}:00` : time;
   return new Date(`${date}T${t}`);
 }
 
 const { client: supabase, mode: authMode, userId: envUserId } = createSupabase();
 
-/** Resolve the acting user id. Never taken from tool arguments. */
 async function actingUserId(): Promise<string> {
+  if (authMode === 'demo') return envUserId!;
   if (authMode === 'bound-service' && envUserId) return envUserId;
+  if (!supabase) throw new Error('Supabase client not initialized');
 
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) {
@@ -98,18 +109,65 @@ function ok(data: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(data, null, 2) }] };
 }
 
+function db() {
+  if (!supabase) throw new Error('Supabase unavailable outside demo mode');
+  return supabase;
+}
+
 // ── Server ─────────────────────────────────────────────────────────────────────
-const server = new McpServer({ name: 'culinaryops-mcp', version: '0.3.0' });
+const server = new McpServer({
+  name: 'culinaryops-mcp',
+  version: '0.3.0',
+});
 
 // ── 1. get_labor_summary ───────────────────────────────────────────────────────
 server.tool(
   'get_labor_summary',
-  'Summarize labor cost (total wages, hours, avg hourly cost) for a date range.',
+  'Summarize CulinaryOps labor cost (total wages, hours, avg hourly cost) for a date range.',
   {
     date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Start date YYYY-MM-DD'),
     date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('End date YYYY-MM-DD'),
   },
   async ({ date_from, date_to }) => {
+    if (authMode === 'demo') {
+      const laborShifts: LaborShift[] = [
+        {
+          employeeId: 'demo-emp-1',
+          role: 'line',
+          startTime: combineDateAndTime(date_from, '08:00'),
+          endTime: combineDateAndTime(date_from, '16:00'),
+          hourlyRate: 22,
+        },
+        {
+          employeeId: 'demo-emp-2',
+          role: 'prep',
+          startTime: combineDateAndTime(date_from, '06:00'),
+          endTime: combineDateAndTime(date_from, '14:00'),
+          hourlyRate: 20,
+        },
+      ];
+      const summary = summarizeLabor(laborShifts);
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        date_from,
+        date_to,
+        total_hours: summary.totalHours,
+        total_cost: summary.totalCost,
+        avg_hourly: summary.totalHours > 0
+          ? Math.round((summary.totalCost / summary.totalHours) * 100) / 100
+          : 0,
+        shift_count: laborShifts.length,
+        coverage_by_role: summary.coverageByRole,
+        breakdown: laborShifts.map((ls, i) => ({
+          employee: i === 0 ? 'Alex Line' : 'Sam Prep',
+          role: ls.role,
+          hours: shiftHours(ls),
+          cost: shiftCost(ls),
+        })),
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -117,7 +175,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    const { data: shifts, error } = await supabase
+    const { data: shifts, error } = await db()
       .from('shifts')
       .select('id, employee_id, shift_date, start_time, end_time, actual_hours, employees(name, role, hourly_rate)')
       .eq('user_id', user_id)
@@ -153,6 +211,7 @@ server.tool(
     });
 
     return ok({
+      satellite: 'CulinaryOps',
       date_from,
       date_to,
       total_hours: summary.totalHours,
@@ -170,11 +229,30 @@ server.tool(
 // ── 2. get_food_cost ───────────────────────────────────────────────────────────
 server.tool(
   'get_food_cost',
-  'Get the food cost % and ingredient breakdown for a menu item.',
+  'Get CulinaryOps food cost % and ingredient breakdown for a menu item.',
   {
     item_id: z.string().uuid().describe('menu_items row UUID'),
   },
   async ({ item_id }) => {
+    if (authMode === 'demo') {
+      const ingredients: CostIngredient[] = [
+        { name: 'burger patty', quantity: 180, unit: 'g', costPerUnit: 0.02 },
+        { name: 'brioche bun', quantity: 1, unit: 'ea', costPerUnit: 0.55 },
+      ];
+      const recipe = costRecipe(ingredients, 14, 1);
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        item_id,
+        name: 'Demo Smash Burger',
+        sale_price: 14,
+        ingredient_cost: recipe.totalCost,
+        food_cost_pct: recipe.foodCostPct,
+        status: recipe.foodCostPct <= 30 ? 'good' : recipe.foodCostPct <= 35 ? 'watch' : 'high',
+        breakdown: recipe.ingredientCosts,
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -182,7 +260,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    const { data: item, error: itemErr } = await supabase
+    const { data: item, error: itemErr } = await db()
       .from('menu_items')
       .select('id, name, menu_price, menu_item_ingredients(name, quantity, unit, cost_per_unit)')
       .eq('id', item_id)
@@ -210,6 +288,7 @@ server.tool(
     const fcPct = recipe.foodCostPct;
 
     return ok({
+      satellite: 'CulinaryOps',
       item_id: item.id,
       name: item.name,
       sale_price: Number(item.menu_price),
@@ -230,7 +309,7 @@ server.tool(
 // ── 3. log_waste ───────────────────────────────────────────────────────────────
 server.tool(
   'log_waste',
-  'Log a waste event for an ingredient.',
+  'Log a CulinaryOps waste event for an ingredient.',
   {
     ingredient: z.string().min(1).max(200).describe('Name of the wasted ingredient'),
     quantity_grams: z.number().positive().describe('Amount wasted in grams'),
@@ -240,6 +319,26 @@ server.tool(
     notes: z.string().max(2000).optional(),
   },
   async ({ ingredient, quantity_grams, cost_per_gram, reason, log_date, notes }) => {
+    const waste_cost = Math.round(quantity_grams * cost_per_gram * 100) / 100;
+
+    if (authMode === 'demo') {
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        message: 'Waste event logged successfully (demo — not persisted).',
+        record: {
+          id: '00000000-0000-4000-8000-0000000000aa',
+          ingredient,
+          quantity_grams,
+          cost_per_gram,
+          reason,
+          notes: notes ?? null,
+          log_date: log_date ?? new Date().toISOString().split('T')[0],
+        },
+        waste_cost,
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -247,7 +346,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from('waste_logs')
       .insert({
         user_id,
@@ -263,9 +362,10 @@ server.tool(
 
     if (error) return err(error.message);
     return ok({
+      satellite: 'CulinaryOps',
       message: 'Waste event logged successfully.',
       record: data,
-      waste_cost: Math.round(quantity_grams * cost_per_gram * 100) / 100,
+      waste_cost,
     });
   }
 );
@@ -273,12 +373,40 @@ server.tool(
 // ── 4. get_waste_summary ───────────────────────────────────────────────────────
 server.tool(
   'get_waste_summary',
-  'Get waste cost summary and top offenders for a date range.',
+  'Get CulinaryOps waste cost summary and top offenders for a date range.',
   {
     date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('Start date YYYY-MM-DD'),
     date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('End date YYYY-MM-DD'),
   },
   async ({ date_from, date_to }) => {
+    if (authMode === 'demo') {
+      const entries: WasteEntry[] = [
+        { date: date_from, ingredient: 'salmon', quantity: 200, reason: 'spoilage', costPerGram: 0.05 },
+        { date: date_to, ingredient: 'herbs', quantity: 40, reason: 'trim', costPerGram: 0.1 },
+      ];
+      const summary = summarizeWaste(entries);
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        date_from,
+        date_to,
+        log_count: entries.length,
+        total_cost: summary.totalCost,
+        total_grams: summary.totalGrams,
+        top_offenders: summary.topWastedIngredients.map((t) => ({
+          name: t.ingredient,
+          total_cost: t.cost,
+          grams: t.grams,
+        })),
+        by_reason: Object.fromEntries(
+          Object.entries(summary.byReason).map(([k, v]) => [
+            k,
+            { grams: v.grams, cost: Math.round(v.cost * 100) / 100 },
+          ])
+        ),
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -286,7 +414,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    const { data: logs, error } = await supabase
+    const { data: logs, error } = await db()
       .from('waste_logs')
       .select('ingredient, quantity_grams, cost_per_gram, reason, log_date')
       .eq('user_id', user_id)
@@ -310,6 +438,7 @@ server.tool(
     const summary = summarizeWaste(entries);
 
     return ok({
+      satellite: 'CulinaryOps',
       date_from,
       date_to,
       log_count: logs.length,
@@ -333,9 +462,37 @@ server.tool(
 // ── 5. list_vendors ────────────────────────────────────────────────────────────
 server.tool(
   'list_vendors',
-  'List all vendors for the authenticated user with open PO counts.',
+  'List CulinaryOps vendors for the authenticated user with open PO counts.',
   {},
   async () => {
+    if (authMode === 'demo') {
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        vendor_count: 2,
+        vendors: [
+          {
+            id: '00000000-0000-4000-8000-0000000000b1',
+            name: 'Sysco Demo',
+            contact_name: 'Jordan',
+            email: 'jordan@example.com',
+            phone: null,
+            active: true,
+            open_pos: 1,
+          },
+          {
+            id: '00000000-0000-4000-8000-0000000000b2',
+            name: 'Local Produce Co',
+            contact_name: 'Riley',
+            email: null,
+            phone: '555-0100',
+            active: true,
+            open_pos: 0,
+          },
+        ],
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -343,7 +500,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    const { data: vendors, error } = await supabase
+    const { data: vendors, error } = await db()
       .from('vendors')
       .select('id, name, contact_name, email, phone, active, created_at')
       .eq('user_id', user_id)
@@ -353,7 +510,7 @@ server.tool(
     if (error) return err(error.message);
     if (!vendors || vendors.length === 0) return ok({ message: 'No vendors found.', vendors: [] });
 
-    const { data: pos } = await supabase
+    const { data: pos } = await db()
       .from('purchase_orders')
       .select('vendor_id, status')
       .eq('user_id', user_id)
@@ -369,14 +526,14 @@ server.tool(
       open_pos: openByVendor[v.id] ?? 0,
     }));
 
-    return ok({ vendor_count: result.length, vendors: result });
+    return ok({ satellite: 'CulinaryOps', vendor_count: result.length, vendors: result });
   }
 );
 
 // ── 6. create_purchase_order ───────────────────────────────────────────────────
 server.tool(
   'create_purchase_order',
-  'Create a purchase order for a vendor with one or more line items.',
+  'Create a CulinaryOps purchase order for a vendor with one or more line items.',
   {
     vendor_id: z.string().uuid().describe('vendors row UUID (must belong to the authenticated user)'),
     order_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Order date YYYY-MM-DD'),
@@ -394,6 +551,23 @@ server.tool(
       .describe('Line items for the PO'),
   },
   async ({ vendor_id, order_date, items }) => {
+    const estimated_total = items.reduce((s, i) => s + i.quantity * (i.unit_cost ?? 0), 0);
+
+    if (authMode === 'demo') {
+      return ok({
+        demo: true,
+        satellite: 'CulinaryOps',
+        message: 'Purchase order created successfully (demo — not persisted).',
+        po_id: '00000000-0000-4000-8000-0000000000c1',
+        vendor: 'Demo Vendor',
+        vendor_id,
+        status: 'draft',
+        order_date: order_date ?? new Date().toISOString().split('T')[0],
+        line_item_count: items.length,
+        estimated_total: Math.round(estimated_total * 100) / 100,
+      });
+    }
+
     let user_id: string;
     try {
       user_id = await actingUserId();
@@ -401,8 +575,7 @@ server.tool(
       return err(e instanceof Error ? e.message : String(e));
     }
 
-    // Verify vendor belongs to bound/authenticated user (defense in depth; RLS also enforces)
-    const { data: vendor, error: vErr } = await supabase
+    const { data: vendor, error: vErr } = await db()
       .from('vendors')
       .select('id, name')
       .eq('id', vendor_id)
@@ -411,9 +584,7 @@ server.tool(
 
     if (vErr || !vendor) return err('Vendor not found or access denied.');
 
-    const estimated_total = items.reduce((s, i) => s + i.quantity * (i.unit_cost ?? 0), 0);
-
-    const { data: po, error: poErr } = await supabase
+    const { data: po, error: poErr } = await db()
       .from('purchase_orders')
       .insert({
         user_id,
@@ -434,14 +605,14 @@ server.tool(
       unit_cost: i.unit_cost ?? null,
     }));
 
-    const { error: liErr } = await supabase.from('po_line_items').insert(lineItems);
+    const { error: liErr } = await db().from('po_line_items').insert(lineItems);
     if (liErr) {
-      // Best-effort cleanup so we don't leave an empty draft PO
-      await supabase.from('purchase_orders').delete().eq('id', po.id).eq('user_id', user_id);
+      await db().from('purchase_orders').delete().eq('id', po.id).eq('user_id', user_id);
       return err(`PO created but line items failed: ${liErr.message}`);
     }
 
     return ok({
+      satellite: 'CulinaryOps',
       message: 'Purchase order created successfully.',
       po_id: po.id,
       vendor: vendor.name,
@@ -455,3 +626,6 @@ server.tool(
 // ── Start ──────────────────────────────────────────────────────────────────────
 const transport = new StdioServerTransport();
 await server.connect(transport);
+console.error(
+  `[culinaryops-mcp] ready for CulinaryOS hub (mode=${authMode}, extension=com.culinaryos.ext.culinaryops)`
+);

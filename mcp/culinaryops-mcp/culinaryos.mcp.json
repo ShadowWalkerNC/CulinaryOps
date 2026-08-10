@@ -1,0 +1,50 @@
+{
+  "id": "com.culinaryos.mcp.culinaryops",
+  "name": "culinaryops-mcp",
+  "version": "0.3.0",
+  "satellite": "CulinaryOps",
+  "extension_id": "com.culinaryos.ext.culinaryops",
+  "description": "CulinaryOps operations tools for the CulinaryOS AI hub (labor, food-cost, vendors, waste).",
+  "transport": "stdio",
+  "runtime": "node",
+  "entry": "dist/index.js",
+  "env": {
+    "preferred": [
+      "SUPABASE_URL",
+      "SUPABASE_ANON_KEY",
+      "SUPABASE_ACCESS_TOKEN"
+    ],
+    "fallback": [
+      "SUPABASE_URL",
+      "SUPABASE_SERVICE_ROLE_KEY",
+      "CULINARYOPS_USER_ID"
+    ],
+    "demo": ["CULINARYOPS_DEMO=1"]
+  },
+  "tools": [
+    {
+      "name": "get_labor_summary",
+      "description": "Summarize labor cost for a date range"
+    },
+    {
+      "name": "get_food_cost",
+      "description": "Get food cost % for a menu item"
+    },
+    {
+      "name": "log_waste",
+      "description": "Log a waste event"
+    },
+    {
+      "name": "get_waste_summary",
+      "description": "Waste summary for a period"
+    },
+    {
+      "name": "list_vendors",
+      "description": "List vendors with open PO counts"
+    },
+    {
+      "name": "create_purchase_order",
+      "description": "Create a draft purchase order"
+    }
+  ]
+}

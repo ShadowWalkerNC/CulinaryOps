@@ -22,10 +22,17 @@ CulinaryOps handles the operational side of running a restaurant kitchen:
 ## Ecosystem
 
 ```
-CulinaryOS Hub
-  ├──▶ KitchenKit    — recipe scaling + shift prep
-  └──▶ CulinaryOps   — labor · food-cost · vendor · waste
+CulinaryOS AI hub
+  ├──▶ recipe-mcp / prep-mcp   [KitchenKit]
+  └──▶ culinaryops-mcp         [CulinaryOps]  ← this repo
 ```
+
+Extension contract: [`culinaryos_extension.json`](./culinaryos_extension.json)  
+MCP docs: [`mcp/README.md`](./mcp/README.md)  
+Hub drop-ins (apply in CulinaryOS): [`bridges/culinaryos/`](./bridges/culinaryos/)
+
+> CulinaryOS’s in-repo `culinaryos-mcp` (`mcp/culinary-os-server.ts`) is the **core OS** tool surface.  
+> This repo’s **`culinaryops-mcp`** is the operations satellite (labor · food-cost · vendor · waste).
 
 ## Quick Start
 
@@ -52,6 +59,7 @@ Apply `supabase/schema.sql` (new projects) or `supabase/migrations/20260326_secu
 - [x] Supabase schema — all four modules (+ RLS hardening)
 - [x] Web UI — dashboard + module pages
 - [x] Auth integration (Supabase magic link)
-- [x] `culinaryops-mcp` server (identity-bound)
-- [ ] CulinaryOS AI hub integration
+- [x] `culinaryops-mcp` server (identity-bound + demo mode for hub discovery)
+- [x] CulinaryOS extension contract (`culinaryos_extension.json` + hub bridge drop-ins)
+- [ ] CulinaryOS repo merge of `bridges/culinaryos/` (requires push access on CulinaryOS)
 - [ ] Multi-location / org tenancy

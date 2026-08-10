@@ -1,0 +1,54 @@
+{
+  "id": "com.culinaryos.ext.culinaryops",
+  "name": "CulinaryOps",
+  "version": "0.3.0",
+  "min_platform_version": "1.0.0",
+  "author": {
+    "name": "CulinaryOS Team",
+    "email": "dev@culinaryos.com",
+    "url": "https://github.com/ShadowWalkerNC/CulinaryOps"
+  },
+  "description": "Restaurant operations satellite — labor scheduling, food-cost tracking, vendor POs, and waste logging for the CulinaryOS AI hub.",
+  "category": "operations",
+  "entry_point": "mcp/culinaryops-mcp/dist/index.js",
+  "repository": "https://github.com/ShadowWalkerNC/CulinaryOps",
+  "mcp": {
+    "server_name": "culinaryops-mcp",
+    "transport": "stdio",
+    "package": "@culinaryops/culinaryops-mcp",
+    "start_command": "node",
+    "start_args": ["mcp/culinaryops-mcp/dist/index.js"],
+    "tools": [
+      "get_labor_summary",
+      "get_food_cost",
+      "log_waste",
+      "get_waste_summary",
+      "list_vendors",
+      "create_purchase_order"
+    ]
+  },
+  "permissions": [
+    "labor.read",
+    "labor.write",
+    "food_cost.read",
+    "food_cost.write",
+    "vendors.read",
+    "vendors.write",
+    "waste.read",
+    "waste.write",
+    "reports.read"
+  ],
+  "hooks": [],
+  "settings_schema": [
+    {
+      "key": "demo_mode",
+      "label": "Run without Supabase (hub discovery / demos)",
+      "type": "boolean",
+      "default": false
+    }
+  ],
+  "pricing": {
+    "model": "free",
+    "price_cents": 0
+  }
+}
